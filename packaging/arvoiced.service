@@ -1,0 +1,13 @@
+[Unit]
+Description=ARVoiceIme daemon (DeepSeek ASR voice input)
+After=pipewire.service graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/arvoiced
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target
