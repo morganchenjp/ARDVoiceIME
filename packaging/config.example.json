@@ -7,5 +7,6 @@
   "replacements": [
     { "from": "去从", "to": "去重" }
   ],
-  "failed_save_dir": "~/.cache/arvoice-ime/failed"
+  "failed_save_dir": "~/.cache/arvoice-ime/failed",
+  "toggle_hotkey": "RightCtrl"
 }

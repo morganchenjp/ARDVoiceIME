@@ -9,8 +9,9 @@
  *
  * 交互：
  *   - 切换到本输入法后，在光标处显示浮动状态栏（🎤 语音输入（点击录音））；
- *   - 点击状态栏按钮开始录音，按钮变为 🔴 录音中…（点击结束）；也可按 Enter 结束；
- *   - 录音中按 Esc 取消；提交后恢复 🎤 按钮，可再次点击或按 Enter 开始下一段；
+ *   - 点击状态栏按钮或按配置的快捷键（默认 Right Ctrl）开始录音，按钮变为
+ *     🔴 录音中…（点击/再按快捷键结束）；
+ *   - 录音中按 Esc 取消；提交后恢复 🎤 按钮，可再次点击或按快捷键开始下一段；
  *   - 状态提示只显示在浮动面板中，不设置 clientPreedit，不污染目标输入区域；
  *   - 失焦/切换输入法时自动取消。
  */
@@ -29,11 +30,14 @@
 #include <fcitx-utils/keysym.h>
 #include <fcitx-utils/log.h>
 
+#include <cctype>
 #include <chrono>
 #include <cstring>
 #include <errno.h>
 #include <fcntl.h>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <sys/socket.h>
@@ -50,6 +54,21 @@ std::string socketPath() {
         return std::string(rt) + "/arvoice-ime.sock";
     }
     return "/tmp/arvoice-ime-" + std::to_string(getuid()) + ".sock";
+}
+
+// 配置文件路径：ARVOICE_CONFIG > $XDG_CONFIG_HOME/arvoice-ime/config.json
+// > ~/.config/arvoice-ime/config.json（与 daemon 共用同一份 config.json）。
+std::string configPath() {
+    if (const char *env = getenv("ARVOICE_CONFIG"); env && *env) {
+        return env;
+    }
+    if (const char *xdg = getenv("XDG_CONFIG_HOME"); xdg && *xdg) {
+        return std::string(xdg) + "/arvoice-ime/config.json";
+    }
+    if (const char *home = getenv("HOME"); home && *home) {
+        return std::string(home) + "/.config/arvoice-ime/config.json";
+    }
+    return "";
 }
 
 // ----------------------------- 极简 JSON 解析 -----------------------------
@@ -269,6 +288,81 @@ ParsedResponse parseResponse(const std::string &line) {
     return r;
 }
 
+// 从 JSON 顶层对象中读取字符串字段（仅用于 config.json 的简单配置）。
+bool parseTopLevelString(const std::string &json, const std::string &wantKey,
+                         std::string &out) {
+    size_t i = 0;
+    skipWs(json, i);
+    if (i >= json.size() || json[i] != '{') {
+        return false;
+    }
+    ++i;
+    bool found = false;
+    while (i < json.size()) {
+        skipWs(json, i);
+        if (i >= json.size() || json[i] == '}') {
+            break;
+        }
+        std::string key;
+        if (!parseJsonString(json, i, key)) {
+            break;
+        }
+        skipWs(json, i);
+        if (i >= json.size() || json[i] != ':') {
+            break;
+        }
+        ++i;
+        skipWs(json, i);
+        if (key == wantKey && i < json.size() && json[i] == '"') {
+            std::string val;
+            if (parseJsonString(json, i, val)) {
+                out = val;
+                found = true;
+            }
+        } else {
+            skipJsonValue(json, i);
+        }
+        skipWs(json, i);
+        if (i < json.size() && json[i] == ',') {
+            ++i;
+            continue;
+        }
+        break;
+    }
+    return found;
+}
+
+std::string trimAscii(const std::string &s) {
+    size_t b = 0;
+    size_t e = s.size();
+    while (b < e && std::isspace(static_cast<unsigned char>(s[b]))) {
+        ++b;
+    }
+    while (e > b && std::isspace(static_cast<unsigned char>(s[e - 1]))) {
+        --e;
+    }
+    return s.substr(b, e - b);
+}
+
+// 读取 config.json 中的 toggle_hotkey（文件不存在/字段缺失/解析失败时返回空）。
+std::string readConfigToggleHotkey() {
+    const std::string path = configPath();
+    if (path.empty()) {
+        return "";
+    }
+    std::ifstream in(path);
+    if (!in) {
+        return "";
+    }
+    std::string content((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+    std::string val;
+    if (!parseTopLevelString(content, "toggle_hotkey", val)) {
+        return "";
+    }
+    return trimAscii(val);
+}
+
 } // namespace
 
 namespace fcitx {
@@ -309,6 +403,8 @@ public:
             errorTimer_.reset();
         }
         errorText_.clear();
+        toggleKeyDown_ = false;
+        reloadToggleKey();
         ++gen_;
         setState(State::Idle);
         // 切换到本输入法时只显示状态栏（麦克风按钮），不自动开始录音。
@@ -331,6 +427,7 @@ public:
         ++gen_;
         setState(State::Idle);
         errorText_.clear();
+        toggleKeyDown_ = false;
         if (errorTimer_) {
             errorTimer_.reset();
         }
@@ -346,26 +443,32 @@ public:
     }
 
     void keyEvent(const InputMethodEntry &, KeyEvent &keyEvent) override {
-        if (keyEvent.isRelease() || !ic_ ||
-            keyEvent.inputContext() != ic_) {
+        if (!ic_ || keyEvent.inputContext() != ic_) {
             return;
         }
+        if (keyEvent.isRelease()) {
+            // 消费快捷键的释放事件，避免应用收到无配对的 release。
+            if (matchesToggleKey(keyEvent) || toggleKeyDown_) {
+                toggleKeyDown_ = false;
+                keyEvent.filterAndAccept();
+            }
+            return;
+        }
+
+        if (matchesToggleKey(keyEvent)) {
+            keyEvent.filterAndAccept();
+            // 长按产生的重复按下事件只处理一次。
+            if (!toggleKeyDown_) {
+                toggleKeyDown_ = true;
+                onButtonClick();
+            }
+            return;
+        }
+
         const Key key = keyEvent.key();
         const KeySym sym = key.sym();
-        const bool isEnter =
-            (sym == FcitxKey_Return || sym == FcitxKey_KP_Enter);
-
         switch (state_) {
         case State::Recording:
-            if (isEnter) {
-                keyEvent.filterAndAccept();
-                // 防止启动录音的 Enter 键自动重复立即结束录音。
-                auto elapsed = std::chrono::steady_clock::now() - stateSince_;
-                if (elapsed >= std::chrono::milliseconds(300)) {
-                    stopRecording();
-                }
-                return;
-            }
             if (sym == FcitxKey_Escape) {
                 keyEvent.filterAndAccept();
                 cancelToIdle();
@@ -382,15 +485,6 @@ public:
             }
             return;
         case State::Idle:
-            if (isEnter) {
-                keyEvent.filterAndAccept();
-                if (errorTimer_) {
-                    errorTimer_.reset();
-                }
-                errorText_.clear();
-                ++gen_;
-                startRecording(gen_);
-            }
             return;
         }
     }
@@ -420,6 +514,101 @@ private:
     std::unique_ptr<EventSourceTime> timeout_;
     std::unique_ptr<EventSourceTime> errorTimer_;
     std::string errorText_;
+
+    // 开始/结束录音的快捷键，来自 ~/.config/arvoice-ime/config.json 的
+    // toggle_hotkey（默认 Right Ctrl / Control_R）。
+    Key toggleKey_{FcitxKey_Control_R};
+    std::string toggleKeyLabel_ = "Right Ctrl";
+    bool toggleKeyDown_ = false;
+
+    static Key parseToggleKey(const std::string &raw, std::string *label) {
+        std::string compact;
+        for (char c : raw) {
+            if (c == ' ' || c == '\t' || c == '_' || c == '-') {
+                continue;
+            }
+            compact.push_back(static_cast<char>(
+                std::tolower(static_cast<unsigned char>(c))));
+        }
+        if (compact == "rightctrl" || compact == "rightcontrol" ||
+            compact == "rctrl") {
+            if (label) {
+                *label = "Right Ctrl";
+            }
+            return Key(FcitxKey_Control_R);
+        }
+        if (compact == "leftctrl" || compact == "leftcontrol" ||
+            compact == "lctrl") {
+            if (label) {
+                *label = "Left Ctrl";
+            }
+            return Key(FcitxKey_Control_L);
+        }
+        if (compact == "rightalt" || compact == "ralt") {
+            if (label) {
+                *label = "Right Alt";
+            }
+            return Key(FcitxKey_Alt_R);
+        }
+        if (compact == "leftalt" || compact == "lalt") {
+            if (label) {
+                *label = "Left Alt";
+            }
+            return Key(FcitxKey_Alt_L);
+        }
+        if (compact == "capslock") {
+            if (label) {
+                *label = "Caps Lock";
+            }
+            return Key(FcitxKey_Caps_Lock);
+        }
+        Key key(raw);
+        if (!key.isValid()) {
+            return Key();
+        }
+        key = key.normalize();
+        if (label) {
+            *label = raw;
+        }
+        return key;
+    }
+
+    void reloadToggleKey() {
+        const std::string raw = readConfigToggleHotkey();
+        if (raw.empty()) {
+            toggleKey_ = Key(FcitxKey_Control_R);
+            toggleKeyLabel_ = "Right Ctrl";
+            return;
+        }
+        std::string label;
+        Key parsed = parseToggleKey(raw, &label);
+        if (!parsed.isValid()) {
+            FCITX_WARN() << "ardvoice: 无效的 toggle_hotkey: " << raw
+                         << "，回退为 Right Ctrl";
+            toggleKey_ = Key(FcitxKey_Control_R);
+            toggleKeyLabel_ = "Right Ctrl";
+            return;
+        }
+        toggleKey_ = parsed;
+        toggleKeyLabel_ = label.empty() ? raw : label;
+    }
+
+    bool matchesToggleKey(const KeyEvent &keyEvent) const {
+        if (!toggleKey_.isValid()) {
+            return false;
+        }
+        const Key key = keyEvent.key().normalize();
+        if (key.sym() != toggleKey_.sym()) {
+            return false;
+        }
+        if (toggleKey_.states() != KeyStates()) {
+            return key.states() == toggleKey_.states();
+        }
+        // 修饰键作为快捷键时，部分前端会在事件里带上该修饰键自身的
+        // state（如 Control_R 带 Ctrl），因此忽略其自身产生的 modifier。
+        return Key::keySymToStates(toggleKey_.sym()) != KeyStates() ||
+               key.states() == KeyStates();
+    }
 
     void setState(State s) {
         state_ = s;
@@ -451,7 +640,7 @@ private:
             break;
         case State::Recording:
             buttonText = "🔴 录音中…（点击结束）";
-            hint = "录音中… Enter 结束 / Esc 取消";
+            hint = "录音中… " + toggleKeyLabel_ + " 结束 / Esc 取消";
             break;
         case State::Stopping:
             buttonText = "… 识别中…";
@@ -557,7 +746,7 @@ private:
                 ic_->commitString(text);
             } else {
                 FCITX_WARN()
-                    << "arvoice: focus changed before commit, result dropped";
+                    << "ardvoice: focus changed before commit, result dropped";
             }
         });
     }
@@ -578,6 +767,7 @@ private:
         ++gen_;
         setState(State::Idle);
         errorText_.clear();
+        toggleKeyDown_ = false;
         if (errorTimer_) {
             errorTimer_.reset();
         }

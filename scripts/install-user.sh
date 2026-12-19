@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # 将 ARVoiceIme 安装到当前用户目录：
 #   ~/.local/bin/{arvoiced,arvoice-ctl}
-#   ~/.local/share/fcitx5/{addon,inputmethod}/arvoice.conf
-#   ~/.local/lib/fcitx5/libarvoice.so
+#   ~/.local/share/fcitx5/addon/ardvoice.conf 与 inputmethod/arvoice.conf
+#   ~/.local/share/icons/hicolor/*/apps/ard-voice-ime.png
+#   ~/.local/lib/fcitx5/libardvoice.so
 #   ~/.config/arvoice-ime/config.json（不存在时从模板复制）
 #   ~/.config/systemd/user/arvoiced.service
 #
 # 用法：
 #   scripts/install-user.sh [--system-lib] [--enable-service]
-#   --system-lib     用 sudo 把 libarvoice.so 装到系统 fcitx5 插件目录（推荐，
+#   --system-lib     用 sudo 把 libardvoice.so 装到系统 fcitx5 插件目录（推荐，
 #                    不需要重新登录即可被 fcitx5 找到）
 #   --enable-service 同时启用并启动 systemd user 服务 arvoiced.service
 set -euo pipefail
@@ -26,7 +27,7 @@ for arg in "$@"; do
     esac
 done
 
-if [ ! -x "$BUILD/bin/arvoiced" ] || [ ! -f "$BUILD/addon/libarvoice.so" ]; then
+if [ ! -x "$BUILD/bin/arvoiced" ] || [ ! -f "$BUILD/addon/libardvoice.so" ]; then
     "$ROOT/scripts/build.sh"
 fi
 
@@ -55,8 +56,17 @@ fi
 
 echo "==> 安装 Fcitx5 配置到 $DATA_DIR"
 install -d "$DATA_DIR/addon" "$DATA_DIR/inputmethod"
-install -m 644 "$ROOT/fcitx5-addon/arvoice.conf" "$DATA_DIR/addon/arvoice.conf"
+# 清理旧版 addon 名（arvoice）留下的配置，避免与 ardvoice 重复加载。
+rm -f "$DATA_DIR/addon/arvoice.conf"
+install -m 644 "$ROOT/fcitx5-addon/ardvoice.conf" "$DATA_DIR/addon/ardvoice.conf"
 install -m 644 "$ROOT/fcitx5-addon/inputmethod/arvoice.conf" "$DATA_DIR/inputmethod/arvoice.conf"
+
+ICON_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons"
+echo "==> 安装状态栏图标到 $ICON_DIR"
+while IFS= read -r -d '' icon; do
+    rel="${icon#"$ROOT/resources/icons/"}"
+    install -D -m 644 "$icon" "$ICON_DIR/$rel"
+done < <(find "$ROOT/resources/icons" -type f -name '*.png' -print0)
 
 detect_system_addon_dir() {
     local found
@@ -71,13 +81,15 @@ detect_system_addon_dir() {
 SYSTEM_ADDON_DIR="$(detect_system_addon_dir)"
 
 if [ "$SYSTEM_LIB" -eq 1 ]; then
-    echo "==> 安装 libarvoice.so 到系统 Fcitx5 插件目录（需要 sudo）"
+    echo "==> 安装 libardvoice.so 到系统 Fcitx5 插件目录（需要 sudo）"
     sudo install -d "$SYSTEM_ADDON_DIR"
-    sudo install -m 755 "$BUILD/addon/libarvoice.so" "$SYSTEM_ADDON_DIR/libarvoice.so"
+    sudo rm -f "$SYSTEM_ADDON_DIR/libarvoice.so"
+    sudo install -m 755 "$BUILD/addon/libardvoice.so" "$SYSTEM_ADDON_DIR/libardvoice.so"
 else
-    echo "==> 安装 libarvoice.so 到 $LIB_DIR（用户目录模式）"
+    echo "==> 安装 libardvoice.so 到 $LIB_DIR（用户目录模式）"
     install -d "$LIB_DIR"
-    install -m 755 "$BUILD/addon/libarvoice.so" "$LIB_DIR/libarvoice.so"
+    rm -f "$LIB_DIR/libarvoice.so"
+    install -m 755 "$BUILD/addon/libardvoice.so" "$LIB_DIR/libardvoice.so"
     install -d "$HOME/.config/environment.d"
     cat > "$HOME/.config/environment.d/arvoice.conf" <<EOF
 FCITX_ADDON_DIRS=$LIB_DIR:$SYSTEM_ADDON_DIR
@@ -117,8 +129,9 @@ else
     echo "   或改跑：scripts/install-user.sh --system-lib 把插件装到系统目录。"
 fi
 cat <<EOF
-   然后在 fcitx5 配置工具（fcitx5-configtool）中把“语音输入 (DeepSeek)”添加到输入法列表。
+   然后在 fcitx5 配置工具（fcitx5-configtool）中把“ARD Voice IME”添加到输入法列表。
 
-4. 使用：切换到“语音输入 (DeepSeek)”后光标处显示浮动状态栏；
-   点击 🎤 按钮开始录音，点击 🔴（或按 Enter）结束并插入文字，Esc 取消。
+4. 使用：切换到“ARD Voice IME”后光标处显示浮动状态栏；
+   点击 🎤 按钮或按 Right Ctrl（config.json 的 toggle_hotkey）开始录音，
+   再点击 🔴 或再按 Right Ctrl 结束并插入文字，Esc 取消。
 EOF

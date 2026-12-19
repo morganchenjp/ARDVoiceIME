@@ -15,6 +15,7 @@ const (
 	DefaultMaxSeconds  = 120
 	DefaultMaxAttempts = 3
 	DefaultTimeoutSec  = 45
+	DefaultToggleHotkey = "RightCtrl"
 )
 
 // Replacement 是识别结果的后处理替换规则（用于修正稳定的同音/术语错字）。
@@ -33,6 +34,7 @@ type Config struct {
 	MaxAttempts    int           `json:"max_attempts"`           // 含首次在内的最大尝试次数
 	Replacements   []Replacement `json:"replacements"`
 	FailedSaveDir  string        `json:"failed_save_dir"` // 识别失败的原始录音保存目录（空则保存到默认缓存目录）
+	ToggleHotkey   string        `json:"toggle_hotkey"`   // fcitx5 插件开始/结束录音快捷键（如 RightCtrl、F9、Control+Alt+space）
 }
 
 // Default 返回默认配置。
@@ -44,6 +46,7 @@ func Default() Config {
 		RequestTimeout: DefaultTimeoutSec,
 		MaxAttempts:    DefaultMaxAttempts,
 		FailedSaveDir:  "~/.cache/arvoice-ime/failed",
+		ToggleHotkey:   DefaultToggleHotkey,
 	}
 }
 
@@ -96,6 +99,10 @@ func Load(path string, explicitPath bool) (Config, error) {
 	}
 	if cfg.Socket == "" {
 		cfg.Socket = DefaultSocketPath()
+	}
+	cfg.ToggleHotkey = strings.TrimSpace(cfg.ToggleHotkey)
+	if cfg.ToggleHotkey == "" {
+		cfg.ToggleHotkey = DefaultToggleHotkey
 	}
 	cfg.Socket = expandHome(cfg.Socket)
 	cfg.APIKeyFile = expandHome(cfg.APIKeyFile)

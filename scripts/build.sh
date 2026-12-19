@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 构建 arvoiced / arvoice-ctl 与 Fcitx5 插件 libarvoice.so。
+# 构建 arvoiced / arvoice-ctl 与 Fcitx5 插件 libardvoice.so。
 # 只需要 Go、cmake、g++/ninja、pkg-config；若系统未安装 Fcitx5 开发头文件，
 # 会自动从 apt 下载开发包并解压到 build/fcitx5-devroot（不需要 sudo）。
 set -euo pipefail
@@ -64,4 +64,4 @@ echo
 echo "构建完成："
 echo "  $BUILD/bin/arvoiced"
 echo "  $BUILD/bin/arvoice-ctl"
-echo "  $ADDON_BUILD/libarvoice.so"
+echo "  $ADDON_BUILD/libardvoice.so"

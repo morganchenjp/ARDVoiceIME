@@ -13,8 +13,8 @@
 
 在 Ubuntu 桌面提供一个随时可用的中文/中英混合语音输入法：
 
-- 切换到“语音输入 (DeepSeek)”输入法后，在光标处显示浮动状态栏（麦克风按钮）；
-- 点击麦克风按钮开始录音，录音中按钮变为录音图标，再点击（或按 Enter）结束；
+- 切换到“ARD Voice IME”输入法后，在光标处显示浮动状态栏（麦克风按钮）；
+- 点击麦克风按钮或按 Right Ctrl（可配置）开始录音，录音中按钮变为录音图标，再点击（或再按快捷键）结束；
 - 调用 DeepSeek ASR 接口把音频转写为文字，直接插入当前光标位置；
 - 通过可配置的 `replacements` 修正稳定复现的同音/术语错字；
 - 保持低成本（按音频时长计费，日常使用每月约 ¥10 量级）。
@@ -35,7 +35,7 @@
 | 进程划分 | Go daemon（录音/ASR）+ 薄 C++ 插件 | 网络、音频、状态机逻辑放 Go；插件只做事件转发与提交 |
 | 插件与 daemon 通信 | Unix socket + 行分隔 JSON | 解耦、可独立测试、权限 0600 |
 | 录音工具 | 外部 `pw-record` 子进程 | 无需 CGO、无需引入音频库；输出 16k/mono/s16 原始 PCM |
-| 触发方式 | 浮动状态栏按钮点击（主）+ Enter/Esc（键盘快捷键） | 符合 Wayland 无全局热键限制；点击操作直观 |
+| 触发方式 | 浮动状态栏按钮点击（主）+ Right Ctrl/Esc（键盘快捷键，Right Ctrl 可在 config.json 配置） | 符合 Wayland 无全局热键限制；点击操作直观 |
 | 状态展示 | Fcitx5 浮动面板（preedit + 候选按钮），不设置 `clientPreedit` | 不在目标输入区域插入提示文字，避免污染文本框 |
 | 错误修正 | `replacements` 全局字面替换 | 接口无热词/上下文参数，零额外时延修正已知错字 |
 
@@ -66,7 +66,7 @@
 
 仅依赖 Python 标准库 + `pw-record` + `ffmpeg`（文件模式）：
 
-- 支持交互式 push-to-talk（Enter 开始/结束）、固定时长、已有音频文件三种模式；
+- 支持交互式 push-to-talk（终端按 Enter 开始/结束）、固定时长、已有音频文件三种模式；
 - 采集 16k/单声道/s16 PCM 后封装 WAV；
 - 统计电平（RMS dBFS、峰值、削波比例）、请求往返耗时、`duration_ms`、字数/秒、费用；
 - 429/503/504/网络错误指数退避重试 3 次；
@@ -108,7 +108,7 @@
 
 ```
 ┌──────────────────────────── Fcitx5 进程 ────────────────────────────┐
-│  VoiceEngine (libarvoice.so, C++)                                    │
+│  VoiceEngine (libardvoice.so, C++)                                    │
 │  ├─ 输入法生命周期：activate / deactivate / reset / keyEvent         │
 │  ├─ 浮动面板：CandidateList 中一个可点击按钮（🎤 / 🔴 / 识别中）       │
 │  ├─ 非阻塞 Unix socket 客户端（EventLoop addIOEvent/addTimeEvent）    │
@@ -170,6 +170,7 @@
 | `max_attempts` | 3 | 含首次在内 |
 | `replacements` | `[]` | `[{"from":"去从","to":"去重"}]`，按顺序全局替换 |
 | `failed_save_dir` | `~/.cache/arvoice-ime/failed` | 失败 WAV 保存目录，空则禁用 |
+| `toggle_hotkey` | `RightCtrl` | Fcitx5 插件开始/结束录音的快捷键（支持 `RightCtrl`、`LeftCtrl`、`CapsLock`、`F9`、`Control+Alt+space` 等） |
 
 Key 文件读取时若权限包含 group/other 位（`mode & 077 != 0`）会在 stderr 打印警告，但不会打印 Key 内容。
 
@@ -262,13 +263,15 @@ arvoice-ctl [--socket PATH] [--timeout 90s] [--raw] <start|stop|cancel|status|pi
 
 #### 4.7.1 注册与配置
 
-- `fcitx5-addon/arvoice.conf`：Addon 定义，`Category=InputMethod`、`Library=libarvoice`、`OnDemand=True`、`Configurable=False`；
-- `fcitx5-addon/inputmethod/arvoice.conf`：输入法条目 `Name[zh_CN]=语音输入 (DeepSeek)`、`Addon=arvoice`、`Label=语`、`Icon=audio-input-microphone`；
-- 通过 `FCITX_ADDON_FACTORY(fcitx::VoiceEngineFactory)` 导出工厂符号。
+- `fcitx5-addon/ardvoice.conf`：Addon 定义（addon 名 `ardvoice`），`Category=InputMethod`、`Library=libardvoice`、`OnDemand=True`、`Configurable=False`；
+- `fcitx5-addon/inputmethod/arvoice.conf`：输入法条目 `Name[zh_CN]=ARD Voice IME`、`Addon=ardvoice`、`Icon=ard-voice-ime`（状态栏图标，移除原 `Label=语`）；
+- 通过 `FCITX_ADDON_FACTORY(fcitx::VoiceEngineFactory)` 导出工厂符号；
+- 插件在 `activate()`（切换输入法）时读取 `~/.config/arvoice-ime/config.json` 的 `toggle_hotkey`（路径可用 `ARVOICE_CONFIG` 覆盖，支持 `RightCtrl` 别名以及 Fcitx5 键名格式）；缺失或无效时回退到 `Right Ctrl`。
+- 状态栏图标 `ard-voice-ime` 由 `resources/icons/hicolor/<size>/apps/ard-voice-ime.png` 提供（由 `resources/ARD-Logo.png` 缩放生成）。
 
 #### 4.7.2 状态与生命周期
 
-插件内部状态：`Idle`、`Starting`、`Recording`、`Stopping`，配合 `gen_`（generation 计数）与 `stateSince_`（进入状态的时间，用于防止 Enter/点击重复触发）。
+插件内部状态：`Idle`、`Starting`、`Recording`、`Stopping`，配合 `gen_`（generation 计数）与 `stateSince_`（进入状态的时间，用于防止热键/点击重复触发）。
 
 | 回调 | 行为 |
 |---|---|
@@ -297,7 +300,7 @@ arvoice-ctl [--socket PATH] [--timeout 90s] [--raw] <start|stop|cancel|status|pi
 |---|---|---|
 | Idle | `🎤 语音输入（点击录音）` | 空；若有错误则显示错误（3 秒后清除） |
 | Starting | `🎤 正在启动…` | `正在启动录音…` |
-| Recording | `🔴 录音中…（点击结束）` | `录音中… Enter 结束 / Esc 取消` |
+| Recording | `🔴 录音中…（点击结束）` | `录音中… <快捷键> 结束 / Esc 取消` |
 | Stopping | `… 识别中…` | `识别中…` |
 
 图标使用 Noto Color Emoji（本机已安装，🎤 U+1F3A4 / 🔴 U+1F534 均有字形）。
@@ -306,12 +309,12 @@ arvoice-ctl [--socket PATH] [--timeout 90s] [--raw] <start|stop|cancel|status|pi
 
 - 释放事件（`isRelease()`）直接返回；
 - `Recording`：
-  - Enter / KP_Enter：消费按键；若距进入 Recording 已满 300 ms，则结束录音（防止启动键连发导致立刻结束）；
+  - `toggle_hotkey`（默认 Right Ctrl / `Control_R`）：消费按键及释放事件；若距进入 Recording 已满 300 ms，则结束录音（防止连发导致立刻结束）；
   - Esc：消费按键，发 `cancel` 回 Idle；
   - 其他非修饰键：消费，避免录音期间误输入；
 - `Starting` / `Stopping`：消费所有非修饰键；
 - `Idle`：
-  - Enter / KP_Enter：消费按键，开始录音；
+  - `toggle_hotkey`：消费按键，开始录音；
   - 其他键不拦截，继续传给应用（用户临时输入普通字符仍可用）。
 
 #### 4.7.5 按钮点击
@@ -386,7 +389,7 @@ socket 路径解析顺序与 daemon 一致：`ARVOICE_SOCKET` > `$XDG_RUNTIME_DI
 
 1. `CGO_ENABLED=0 go build -trimpath` 生成 `build/bin/arvoiced` 与 `build/bin/arvoice-ctl`；
 2. Fcitx5 插件：
-   - 若 `pkg-config --exists Fcitx5Core` 直接 CMake + Ninja 构建 `build/addon/libarvoice.so`（`-DCMAKE_SKIP_RPATH=ON`）；
+   - 若 `pkg-config --exists Fcitx5Core` 直接 CMake + Ninja 构建 `build/addon/libardvoice.so`（`-DCMAKE_SKIP_RPATH=ON`）；
    - 否则从 apt 下载 `libfcitx5core-dev`、`libfcitx5config-dev`、`libfcitx5utils-dev` 解压到 `build/fcitx5-devroot`（无需 sudo），为悬空的 `.so` 软链补上系统已安装的版本化库，设置 `PKG_CONFIG_SYSROOT_DIR` / `LIBRARY_PATH` 构建。
 3. 产物链接系统 `libFcitx5Core.so.7`、`libFcitx5Config.so.6`、`libFcitx5Utils.so.2`，无临时 rpath。
 
@@ -400,13 +403,15 @@ socket 路径解析顺序与 daemon 一致：`ARVOICE_SOCKET` > `$XDG_RUNTIME_DI
 |---|---|
 | `~/.local/bin/arvoiced`、`~/.local/bin/arvoice-ctl` | 可执行文件 |
 | `~/.config/arvoice-ime/config.json` | 不存在时从 `packaging/config.example.json` 复制（0600） |
-| `~/.local/share/fcitx5/addon/arvoice.conf` | Addon 配置 |
+| `~/.local/share/fcitx5/addon/ardvoice.conf` | Addon 配置 |
 | `~/.local/share/fcitx5/inputmethod/arvoice.conf` | 输入法条目 |
-| `~/.local/lib/fcitx5/libarvoice.so`（默认）或系统 fcitx5 插件目录（`--system-lib`） | 插件动态库 |
+| `~/.local/share/icons/hicolor/*/apps/ard-voice-ime.png` | 状态栏图标 |
+| `~/.local/lib/fcitx5/libardvoice.so`（默认）或系统 fcitx5 插件目录（`--system-lib`） | 插件动态库 |
 | `~/.config/environment.d/arvoice.conf`（仅纯用户模式） | `FCITX_ADDON_DIRS=<用户目录>:<系统 fcitx5 插件目录>` |
 | `~/.config/systemd/user/arvoiced.service` | systemd user 服务（`packaging/arvoiced.service`） |
 
-- `--system-lib`：使用 `sudo` 把 `libarvoice.so` 装入系统插件目录（通过查找 `libpinyin.so` 所在目录自动定位，回退 `/usr/lib/<triplet>/fcitx5`），无需重新登录即可被 fcitx5 发现；
+- `--system-lib`：使用 `sudo` 把 `libardvoice.so` 装入系统插件目录（并清理旧版 `libarvoice.so`）（通过查找 `libpinyin.so` 所在目录自动定位，回退 `/usr/lib/<triplet>/fcitx5`），无需重新登录即可被 fcitx5 发现；
+- 安装时会删除旧版 `~/.local/share/fcitx5/addon/arvoice.conf`（addon 已更名为 `ardvoice`），输入法条目文件名仍为 `arvoice.conf` 以兼容现有 fcitx5 profile；
 - `--enable-service`：安装后执行 `systemctl --user daemon-reload && systemctl --user enable --now arvoiced.service`；
 - 脚本不会自动创建 API Key 文件，也不会自动重启 fcitx5。
 
@@ -461,7 +466,7 @@ WantedBy=graphical-session.target
 ### 8.3 实机验证状态
 
 - daemon 已在本机真实 `pw-record` 下验证；
-- `libarvoice.so` 已完成编译链接验证（导出 `fcitx_addon_factory_instance`、链接系统 fcitx5 库），**尚未加载进用户正在运行的 fcitx5 实机验证**；
+- `libardvoice.so` 已完成编译链接验证（导出 `fcitx_addon_factory_instance`、链接系统 fcitx5 库），**尚未加载进用户正在运行的 fcitx5 实机验证**；
 - 安装脚本已在临时 `HOME` 下验证文件落盘与环境文件生成。
 
 ---
@@ -511,9 +516,12 @@ ARVoiceIme/
 │   └── daemon/daemon.go (+_test.go) 状态机与 Unix socket 服务
 ├── fcitx5-addon/
 │   ├── CMakeLists.txt
-│   ├── arvoice.conf                 Fcitx5 Addon 配置
+│   ├── ardvoice.conf                Fcitx5 Addon 配置
 │   ├── inputmethod/arvoice.conf     输入法条目
 │   └── src/arvoice.cpp              Fcitx5 引擎插件
+├── resources/
+│   ├── ARD-Logo.png                 原始 Logo
+│   └── icons/hicolor/<size>/apps/ard-voice-ime.png  状态栏图标（多种尺寸）
 ├── packaging/
 │   ├── arvoiced.service             systemd user 服务模板
 │   └── config.example.json          配置模板

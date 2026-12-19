@@ -28,6 +28,9 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 	if cfg.RequestTimeout != DefaultTimeoutSec || cfg.MaxAttempts != DefaultMaxAttempts {
 		t.Errorf("defaults not applied: %+v", cfg)
 	}
+	if cfg.ToggleHotkey != DefaultToggleHotkey {
+		t.Errorf("ToggleHotkey = %q", cfg.ToggleHotkey)
+	}
 	if len(cfg.Replacements) != 1 || cfg.Replacements[0].From != "去从" {
 		t.Errorf("replacements = %+v", cfg.Replacements)
 	}
