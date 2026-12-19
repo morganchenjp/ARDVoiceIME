@@ -503,34 +503,37 @@ WantedBy=graphical-session.target
 ## 11. 附录：文件清单
 
 ```
-ARVoiceIme/
-├── README.md                        使用说明
-├── go.mod
-├── cmd/
-│   ├── arvoiced/main.go             常驻服务入口
-│   └── arvoice-ctl/main.go          终端调试工具
-├── internal/
-│   ├── config/config.go (+_test.go) 配置与 Key 加载
-│   ├── recorder/recorder.go (+_test.go) pw-record 采集与电平分析
-│   ├── asr/client.go (+_test.go)    DeepSeek ASR 客户端
-│   └── daemon/daemon.go (+_test.go) 状态机与 Unix socket 服务
-├── fcitx5-addon/
-│   ├── CMakeLists.txt
-│   ├── ardvoice.conf                Fcitx5 Addon 配置
-│   ├── inputmethod/arvoice.conf     输入法条目
-│   └── src/arvoice.cpp              Fcitx5 引擎插件
-├── resources/
-│   ├── ARD-Logo.png                 原始 Logo
-│   └── icons/hicolor/<size>/apps/ard-voice-ime.png  状态栏图标（多种尺寸）
-├── packaging/
-│   ├── arvoiced.service             systemd user 服务模板
-│   └── config.example.json          配置模板
-├── scripts/
-│   ├── build.sh                     构建脚本
-│   ├── install-user.sh              用户目录安装脚本
-│   └── phase0_probe.py              Phase 0 探测脚本
-└── doc/
-    └── design.md                    本文档
+ARDVoiceIme/
+├── README.md                        仓库总览
+├── linux/                           Linux 版本
+│   ├── README.md                    使用说明
+│   ├── go.mod
+│   ├── cmd/
+│   │   ├── arvoiced/main.go         常驻服务入口
+│   │   └── arvoice-ctl/main.go      终端调试工具
+│   ├── internal/
+│   │   ├── config/config.go (+_test.go) 配置与 Key 加载
+│   │   ├── recorder/recorder.go (+_test.go) pw-record 采集与电平分析
+│   │   ├── asr/client.go (+_test.go)    DeepSeek ASR 客户端
+│   │   └── daemon/daemon.go (+_test.go) 状态机与 Unix socket 服务
+│   ├── fcitx5-addon/
+│   │   ├── CMakeLists.txt
+│   │   ├── ardvoice.conf            Fcitx5 Addon 配置
+│   │   ├── inputmethod/arvoice.conf 输入法条目
+│   │   └── src/arvoice.cpp          Fcitx5 引擎插件
+│   ├── resources/
+│   │   ├── ARD-Logo.png             原始 Logo
+│   │   └── icons/hicolor/<size>/apps/ard-voice-ime.png  状态栏图标（多种尺寸）
+│   ├── packaging/
+│   │   ├── arvoiced.service         systemd user 服务模板
+│   │   └── config.example.json      配置模板
+│   ├── scripts/
+│   │   ├── build.sh                 构建脚本
+│   │   ├── install-user.sh          用户目录安装脚本
+│   │   └── phase0_probe.py          Phase 0 探测脚本
+│   └── doc/
+│       └── design.md                本文档
+└── windows/                         Windows 版本（开发中）
 ```
 
 Phase 0 探测产物默认位于 `~/.cache/arvoice-probe/<时间戳>/`，不属于仓库内容。
